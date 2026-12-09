@@ -1,0 +1,96 @@
+# VehicleGen 🚗
+
+*Bad Ideas Works · where bad ideas receive suspiciously serious engineering.*
+
+Procedural, **game-ready**, **engine-agnostic** 3D vehicle generator. One seed in, one
+glTF 2.0 `.glb` out, ready for Unity, Unreal, Godot, Blender, three.js, Babylon, or anything
+else that reads glTF. Pure JavaScript and zero runtime dependencies: the same code runs in Node (CLI/batch)
+and in the browser (live preview).
+
+![front lineup](docs/lineup-front.png)
+![rear lineup](docs/lineup-rear.png)
+
+## Quick start
+
+```bash
+node cli/vehiclegen.js --type all --count 3 --lods --out ./vehicles
+```
+
+```bash
+node cli/serve.js
+```
+then open <http://localhost:8080/web/> for the live preview: seeds, liveries, paints, rims,
+LODs, wireframe, sockets, colliders, night mode, "drive" mode, a traffic parade and GLB download.
+The preview loads the *exported GLB bytes*, so what you see is exactly what your engine gets.
+
+```js
+import { generateVehicle } from './src/index.js';
+const v = generateVehicle({ type: 'pickup', seed: 42, lod: 0, livery: 'civilian' });
+fs.writeFileSync('pickup.glb', v.glb);                     // Uint8Array
+fs.writeFileSync('pickup.json', JSON.stringify(v.meta, null, 2));
+```
+
+## Vehicle types
+
+`sedan` · `coupe` · `hatchback` · `wagon` · `suv` · `sports` · `muscle` · `pickup` · `van` · `boxtruck` · `bus`
+
+Liveries: `civilian`, `taxi` (sedan/hatchback/wagon/van), `police` (sedan/suv).
+Every dimension is sampled from real-world ranges in meters (a sedan is ~4.5–4.9 m, a bus ~11–12 m).
+
+## Asset conventions (the "game-ready" part)
+
+| | |
+|---|---|
+| Format | glTF 2.0 binary (`.glb`), validated with the Khronos glTF-Validator in CI tests |
+| Units / axes | meters, **+Y up**, **+Z forward**, +X = vehicle's left (glTF standard) |
+| Origin | on the ground, midway between front and rear axle |
+| Wheels | separate nodes `Wheel_FL/FR/RL/RR`, pivot at hub center, identity rotation. **Rolling forward = positive rotation about local +X** on every wheel (right-side meshes are true mirrors, not negative scales). Steer = rotate about local Y. |
+| Sockets | empty nodes under `Sockets`: `Seat_Driver`, `Headlight_L/R`, `Taillight_L/R` (face −Z), `Exhaust`, `Siren` (police) |
+| Colliders | compound boxes in metadata (`physics.colliders`); `--colliders` also exports `COL_*` box mesh nodes |
+| Materials | plain PBR metallic-roughness, no textures. Named materials so you can swap them: `Paint`, `Paint2`, `Roof`, `Glass`, `Trim`, `Chrome`, `Rubber`, `Rim`, `Headlight`, `Taillight`, `Indicator`, ... Light materials are emissive, so a script can boost `Taillight` for brake lights. Identical paints are merged to save draw calls (typically 12–14 materials). |
+| Glass | opaque dark glass, so there are no transparency-sorting problems and no interior is needed |
+| UVs | box-projected at 1 UV unit = 1 m, so tiling grime/detail textures just work |
+| Normals | auto-smoothed by angle (38°), welded, indexed |
+| LODs | `lod: 0/1/2` ≈ 7.5k / 5k / 3k triangles for a car (wheels included) |
+| Deterministic | same seed + options = byte-identical file |
+
+### Metadata (`.json` sidecar, also embedded in the GLB as `scenes[0].extras.vehicle`)
+
+Dimensions, wheelbase, track, wheel positions/radius/width with steer & drive flags, suggested
+mass, center of mass, drivetrain, colliders, sockets, paint/livery and triangle stats: enough
+to configure a vehicle controller (Unity WheelCollider, Godot VehicleBody3D, Unreal Chaos
+Vehicle, your own raycast car) without opening the model.
+
+### Engine notes
+
+- **Unity**: import with glTFast or UnityGLTF. Wheel nodes map 1:1 onto WheelColliders; position colliders from `meta.wheels`.
+- **Unreal**: Interchange glTF importer. For Chaos Vehicles, rig the wheel bones from the `Wheel_*` node positions.
+- **Godot 4**: drop the `.glb` in; make `Wheel_*` nodes `VehicleWheel3D` children of a `VehicleBody3D`.
+- **Blender / three.js / Babylon**: native glTF.
+
+## CLI
+
+```
+--type <name|all>   --seed <v>   --count <n>   --lod <0|1|2>   --lods
+--livery <name>     --paint <name|#hex>   --rims <spokes|dish|mesh|steel|turbine>
+--drive-side <left|right>   --colliders   --no-json   --out <dir>   --list
+```
+
+## How it works (for whichever AI inherits this mess)
+
+- `src/archetypes.js`: **all randomness lives here.** Each type turns a seeded RNG into a numeric spec (dimensions and silhouette keyframes).
+- `src/body.js`: the lower hull is a loft of 16-point cross-sections along Z with real wheel wells (notched sections around each axle). The greenhouse is a second loft whose faces are tagged glass / pillar / trim / roof per band and station.
+- `src/details.js`: lights, grilles, bumpers, plates, mirrors, door lines, spoilers, racks, beds, cargo boxes. Lights are *conforming panels* that follow the body's own facets, so they wrap around corners.
+- `src/wheels.js`: lathe-built tire and rim with 5 rim styles.
+- `src/mesh.js`: MeshBuilder (angle-based smoothing, welding, UVs). `src/gltf.js`: dependency-free GLB writer.
+- `src/livery.js`: paints (weighted like real traffic), liveries, PBR materials.
+
+Adding a vehicle type means adding an entry in `ARCHETYPES`; most types are 30 lines of numbers.
+
+```bash
+npm install
+```
+```bash
+npm test
+```
+`npm install` installs only the dev-only validator; `npm test` checks determinism, LODs, conventions and validator-clean output for every type.

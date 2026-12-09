@@ -1,0 +1,22 @@
+{
+  "name": "vehiclegen",
+  "version": "1.0.0",
+  "description": "Procedural, game-ready, engine-agnostic 3D vehicle generator (glTF 2.0 / GLB). Bad Ideas Works.",
+  "type": "module",
+  "main": "src/index.js",
+  "bin": {
+    "vehiclegen": "cli/vehiclegen.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "gen": "node cli/vehiclegen.js",
+    "serve": "node cli/serve.js"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "gltf-validator": "^2.0.0-dev.3.10"
+  }
+}
