@@ -26,6 +26,8 @@
   .actions { display:grid; gap:6px; margin-top:16px; }
   #stats { margin-top:16px; border-top:1px solid var(--line); padding-top:12px; font-size:12px; color:var(--muted); }
   #stats b { color:var(--text); font-weight:500; }
+  #atlas-thumb { margin-top:10px; display:none; }
+  #atlas-thumb img { width:100%; image-rendering:pixelated; border:1px solid var(--line); border-radius:4px; display:block; }
   #stats div { display:flex; justify-content:space-between; padding:2px 0; }
   #hint { position:absolute; left:12px; bottom:10px; font-size:12px; color:var(--muted); pointer-events:none; }
   #err { position:absolute; top:12px; left:12px; right:12px; color:#ffb4b4; font-family:monospace; white-space:pre-wrap; }
@@ -62,6 +64,9 @@
       <div><label for="rims">Rims</label><select id="rims"></select></div>
     </div>
 
+    <label for="mats">Materials</label>
+    <select id="mats"><option value="pbr">PBR · named materials</option><option value="atlas">Atlas · 1 material, 1 draw call per mesh</option></select>
+
     <div class="checks">
       <label><input type="checkbox" id="spin" checked> Turntable</label>
       <label><input type="checkbox" id="roll-wheels"> Drive</label>
@@ -77,6 +82,7 @@
       <button id="parade">Traffic parade (all types)</button>
     </div>
     <div id="stats"></div>
+    <div id="atlas-thumb"><label>Atlas (base colour, 64×32)</label><img id="atlas-img" alt="Vehicle palette atlas"></div>
   </aside>
   <main id="view">
     <div id="hint">drag to orbit · scroll to zoom</div>

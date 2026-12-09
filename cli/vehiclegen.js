@@ -24,6 +24,9 @@ Usage: vehiclegen [options]
   --rims <style>        ${RIM_STYLES.join(', ')}
   --drive-side <l|r>    driver seat socket side (default: left)
   --colliders           also export collider boxes as mesh nodes (COL_*)
+  --atlas               one material + palette atlas texture: 1 draw call per mesh
+  --no-detail-uvs       with --atlas: drop the TEXCOORD_1 detail UVs (smaller files)
+  --atlas-png           with --atlas: also write the atlas PNGs next to the .glb
   --no-json             skip the metadata sidecar
   --out <dir>           output directory (default: ./out)
   --list                list types, paints and liveries
@@ -45,6 +48,9 @@ function parseArgs(argv) {
       case '--rims': a.rimStyle = next(); break;
       case '--drive-side': a.driveSide = next().startsWith('r') ? 'right' : 'left'; break;
       case '--colliders': a.colliderMeshes = true; break;
+      case '--atlas': a.materialMode = 'atlas'; break;
+      case '--no-detail-uvs': a.detailUVs = false; break;
+      case '--atlas-png': a.atlasPng = true; break;
       case '--no-json': a.json = false; break;
       case '--out': a.out = next(); break;
       case '--list': a.list = true; break;
@@ -78,9 +84,12 @@ function main() {
         const v = generateVehicle({ ...a, type, seed, lod });
         const base = `${type}_${seed}${a.lods ? `_LOD${lod}` : ''}`;
         fs.writeFileSync(path.join(a.out, `${base}.glb`), v.glb);
+        if (a.atlasPng && v.scene.images && lod === lods[0]) {
+          for (const img of v.scene.images) fs.writeFileSync(path.join(a.out, `${type}_${seed}_${img.name.replace('VehicleAtlas_', 'atlas_')}.png`), img.bytes);
+        }
         if (a.json && lod === lods[0]) fs.writeFileSync(path.join(a.out, `${type}_${seed}.json`), JSON.stringify(v.meta, null, 2));
         files++;
-        console.log(`${base}.glb  ${v.meta.livery}/${v.meta.paint}  ${v.stats.triangles} tris  ${(v.stats.bytes / 1024).toFixed(0)} KB`);
+        console.log(`${base}.glb  ${v.meta.livery}/${v.meta.paint}  ${v.stats.triangles} tris  ${v.stats.drawCalls} draws  ${(v.stats.bytes / 1024).toFixed(0)} KB`);
       }
     }
   }

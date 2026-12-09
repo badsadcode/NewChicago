@@ -15,8 +15,10 @@ import { buildWheel, RIM_STYLES } from './wheels.js';
 import { addDetails } from './details.js';
 import { resolveLivery, materialLibrary, materialAliases, PAINTS } from './livery.js';
 import { writeGLB } from './gltf.js';
+import { ATLAS_LAYOUT, ATLAS_COLS, ATLAS_ROWS, ATLAS_CELL, atlasCellUV, buildAtlas, atlasMaterial } from './atlas.js';
 
-export { VEHICLE_TYPES, ARCHETYPES, PAINTS, RIM_STYLES };
+export { VEHICLE_TYPES, ARCHETYPES, PAINTS, RIM_STYLES, ATLAS_LAYOUT };
+export const MATERIAL_MODES = ['pbr', 'atlas'];
 export const LIVERIES = ['civilian', 'taxi', 'police'];
 export const VERSION = '1.0.0';
 
@@ -62,6 +64,9 @@ function detailConfig(arch, spec, rng, opts) {
  * @param {string} [opts.rimStyle]       spokes | dish | mesh | steel | turbine
  * @param {'left'|'right'} [opts.driveSide='left']
  * @param {boolean} [opts.colliderMeshes=false] also export collider boxes as hidden-able mesh nodes
+ * @param {'pbr'|'atlas'} [opts.materialMode='pbr'] 'pbr': named materials, no textures.
+ *        'atlas': ONE material + a 64x32 palette atlas, one primitive (draw call) per mesh.
+ * @param {boolean} [opts.detailUVs=true] atlas mode: keep box-projected UVs as TEXCOORD_1
  * @returns {{ glb: Uint8Array, meta: object, scene: object, stats: object }}
  */
 export function generateVehicle(opts = {}) {
@@ -91,9 +96,14 @@ export function generateVehicle(opts = {}) {
   const wheelL = buildWheel(spec.wheel, lod);
   const wheelR = wheelL.mirroredX();
 
-  // ---- materials (only the ones in use; aliases merge identical paints) ----
+  // ---- materials ----
+  // pbr:   only the materials in use; aliases merge identical paints.
+  // atlas: one material; each named material is a cell in a fixed palette atlas.
+  const materialMode = opts.materialMode ?? 'pbr';
+  if (!MATERIAL_MODES.includes(materialMode)) throw new Error(`Unknown materialMode "${materialMode}". Use ${MATERIAL_MODES.join(' or ')}.`);
+  const atlasMode = materialMode === 'atlas';
   const lib = materialLibrary(livery, spec);
-  const alias = materialAliases(livery);
+  const alias = atlasMode ? {} : materialAliases(livery);
   const usedNames = [];
   const matIndex = (name) => {
     const n = alias[name] ?? name;
@@ -102,6 +112,12 @@ export function generateVehicle(opts = {}) {
     return i;
   };
   const bake = (mb, name) => {
+    if (atlasMode) {
+      for (const t of mb.tris) if (!usedNames.includes(t.mat)) usedNames.push(t.mat);
+      const prims = mb.build({ smoothAngle: 38, atlasUV: atlasCellUV });
+      const keepDetail = opts.detailUVs !== false;
+      return { name, primitives: prims.map((p) => ({ ...p, uvs2: keepDetail ? p.uvs2 : null, material: 0 })) };
+    }
     // Re-tag aliased materials before baking so they merge into one primitive.
     for (const t of mb.tris) t.mat = alias[t.mat] ?? t.mat;
     const prims = mb.build({ smoothAngle: 38 });
@@ -183,13 +199,33 @@ export function generateVehicle(opts = {}) {
     },
     wheels,
     sockets: sockets.map((s) => ({ name: s.name, position: r3(s.t), facing: s.r ? '-Z' : '+Z' })),
-    materials: usedNames,
+    materialMode,
+    materials: atlasMode ? ['VehicleAtlas'] : usedNames,
   };
+  let atlas = null;
+  if (atlasMode) {
+    atlas = buildAtlas(lib);
+    meta.atlas = {
+      size: [atlas.width, atlas.height], grid: [ATLAS_COLS, ATLAS_ROWS], cellPx: ATLAS_CELL,
+      uvSet: opts.detailUVs === false ? 'TEXCOORD_0 = atlas cell' : 'TEXCOORD_0 = atlas cell, TEXCOORD_1 = box-projected detail UVs (1 unit = 1 m)',
+      cells: Object.fromEntries(ATLAS_LAYOUT.map((n) => [n, { uv: atlasCellUV(n).map((v) => +v.toFixed(5)), used: usedNames.includes(n) }])),
+    };
+  }
 
   const scene = {
     name: `${type}_${seed}`,
     extras: { vehicle: meta },
-    materials: usedNames.map((n) => lib[n] ?? { name: n }),
+    materials: atlasMode ? [atlasMaterial()] : usedNames.map((n) => lib[n] ?? { name: n }),
+    ...(atlasMode ? {
+      images: [
+        { name: 'VehicleAtlas_BaseColor', mimeType: 'image/png', bytes: atlas.baseColor },
+        { name: 'VehicleAtlas_MetallicRoughness', mimeType: 'image/png', bytes: atlas.metallicRoughness },
+        { name: 'VehicleAtlas_Emissive', mimeType: 'image/png', bytes: atlas.emissive },
+      ],
+      // NEAREST + clamp keeps cells crisp. Mipmaps stay clean down to 1 px per cell.
+      samplers: [{ magFilter: 9728, minFilter: 9984, wrapS: 33071, wrapT: 33071 }],
+      textures: [0, 1, 2].map((i) => ({ source: i, sampler: 0 })),
+    } : {}),
     meshes,
     nodes,
     roots: [],
@@ -202,7 +238,9 @@ export function generateVehicle(opts = {}) {
   const stats = {
     triangles: tri(meshes[0]) + tri(meshes[1]) * spec.axles.length + tri(meshes[2]) * spec.axles.length,
     bodyTriangles: tri(meshes[0]), wheelTriangles: tri(meshes[1]),
-    materials: usedNames.length, bytes: glb.byteLength,
+    materials: atlasMode ? 1 : usedNames.length,
+    drawCalls: meshes[0].primitives.length + (meshes[1].primitives.length + meshes[2].primitives.length) * spec.axles.length,
+    bytes: glb.byteLength,
   };
   meta.stats = stats;
   return { glb, meta, scene, stats, spec };

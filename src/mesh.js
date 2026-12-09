@@ -211,7 +211,12 @@ export class MeshBuilder {
    * Bake to primitives: [{ material, positions, normals, uvs, indices }].
    * smoothAngle: faces meeting at less than this angle share normals.
    */
-  build({ smoothAngle = 35, uvScale = 1 } = {}) {
+  /**
+   * atlasUV: optional (materialName) => [u, v]. When given, everything bakes into
+   * ONE primitive: TEXCOORD_0 points at the material's atlas cell and the
+   * box-projected UVs move to TEXCOORD_1 (uvs2) for detail/grime textures.
+   */
+  build({ smoothAngle = 35, uvScale = 1, atlasUV = null } = {}) {
     const cosT = Math.cos((smoothAngle * Math.PI) / 180) - 1e-6; // a face always smooths with itself
     const q = (x) => Math.round(x * 1e5);
     const pkey = (p, g) => `${g}|${q(p[0])},${q(p[1])},${q(p[2])}`;
@@ -237,13 +242,14 @@ export class MeshBuilder {
     const prims = new Map();
     const getPrim = (mat) => {
       let p = prims.get(mat);
-      if (!p) prims.set(mat, (p = { material: mat, pos: [], nrm: [], uv: [], idx: [], map: new Map() }));
+      if (!p) prims.set(mat, (p = { material: mat, pos: [], nrm: [], uv: [], uv2: [], idx: [], map: new Map() }));
       return p;
     };
 
     this.tris.forEach((t, fi) => {
       const fn = faces[fi].n;
-      const prim = getPrim(t.mat);
+      const prim = getPrim(atlasUV ? 'Atlas' : t.mat);
+      const cell = atlasUV ? atlasUV(t.mat) : null;
       // Box projection: pick the dominant axis of the face normal.
       const ax = Math.abs(fn[0]), ay = Math.abs(fn[1]), az = Math.abs(fn[2]);
       for (const p of t.p) {
@@ -258,14 +264,15 @@ export class MeshBuilder {
         else if (ay >= az) uv = [p[0], p[2] * Math.sign(fn[1] || 1)];
         else uv = [-p[0] * Math.sign(fn[2] || 1), -p[1]];
         uv = [uv[0] * uvScale, uv[1] * uvScale];
-        const key = `${q(p[0])},${q(p[1])},${q(p[2])}|${Math.round(n[0] * 1e3)},${Math.round(n[1] * 1e3)},${Math.round(n[2] * 1e3)}|${q(uv[0])},${q(uv[1])}`;
+        const key = `${q(p[0])},${q(p[1])},${q(p[2])}|${Math.round(n[0] * 1e3)},${Math.round(n[1] * 1e3)},${Math.round(n[2] * 1e3)}|${q(uv[0])},${q(uv[1])}${cell ? `|${cell[0]},${cell[1]}` : ''}`;
         let vi = prim.map.get(key);
         if (vi === undefined) {
           vi = prim.pos.length / 3;
           prim.map.set(key, vi);
           prim.pos.push(p[0], p[1], p[2]);
           prim.nrm.push(n[0], n[1], n[2]);
-          prim.uv.push(uv[0], uv[1]);
+          if (cell) { prim.uv.push(cell[0], cell[1]); prim.uv2.push(uv[0], uv[1]); }
+          else prim.uv.push(uv[0], uv[1]);
         }
         prim.idx.push(vi);
       }
@@ -276,6 +283,7 @@ export class MeshBuilder {
       positions: new Float32Array(p.pos),
       normals: new Float32Array(p.nrm),
       uvs: new Float32Array(p.uv),
+      uvs2: p.uv2.length ? new Float32Array(p.uv2) : null,
       indices: p.pos.length / 3 > 65535 ? new Uint32Array(p.idx) : new Uint16Array(p.idx),
     }));
   }

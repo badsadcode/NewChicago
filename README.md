@@ -47,12 +47,40 @@ Every dimension is sampled from real-world ranges in meters (a sedan is ~4.5–4
 | Wheels | separate nodes `Wheel_FL/FR/RL/RR`, pivot at hub center, identity rotation. **Rolling forward = positive rotation about local +X** on every wheel (right-side meshes are true mirrors, not negative scales). Steer = rotate about local Y. |
 | Sockets | empty nodes under `Sockets`: `Seat_Driver`, `Headlight_L/R`, `Taillight_L/R` (face −Z), `Exhaust`, `Siren` (police) |
 | Colliders | compound boxes in metadata (`physics.colliders`); `--colliders` also exports `COL_*` box mesh nodes |
-| Materials | plain PBR metallic-roughness, no textures. Named materials so you can swap them: `Paint`, `Paint2`, `Roof`, `Glass`, `Trim`, `Chrome`, `Rubber`, `Rim`, `Headlight`, `Taillight`, `Indicator`, ... Light materials are emissive, so a script can boost `Taillight` for brake lights. Identical paints are merged to save draw calls (typically 12–14 materials). |
+| Materials | default: plain PBR metallic-roughness, no textures (or **atlas mode**, below). Named materials so you can swap them: `Paint`, `Paint2`, `Roof`, `Glass`, `Trim`, `Chrome`, `Rubber`, `Rim`, `Headlight`, `Taillight`, `Indicator`, ... Light materials are emissive, so a script can boost `Taillight` for brake lights. Identical paints are merged to save draw calls (typically 12–14 materials). |
 | Glass | opaque dark glass, so there are no transparency-sorting problems and no interior is needed |
 | UVs | box-projected at 1 UV unit = 1 m, so tiling grime/detail textures just work |
 | Normals | auto-smoothed by angle (38°), welded, indexed |
 | LODs | `lod: 0/1/2` ≈ 7.5k / 5k / 3k triangles for a car (wheels included) |
 | Deterministic | same seed + options = byte-identical file |
+
+### Atlas mode: one material, one draw call per mesh
+
+```bash
+node cli/vehiclegen.js --type all --count 10 --atlas
+```
+
+`materialMode: 'atlas'` (CLI `--atlas`) bakes every named material into a **64×32 palette atlas**
+(three embedded PNGs: base colour, metallic-roughness, emissive) and merges each mesh into a
+**single primitive with a single material**. A whole vehicle (body + 4 wheels) goes from ~27 draw
+calls to **5**, and it renders the same as PBR mode to within 8-bit colour rounding.
+
+| sedan, seed 1 | draw calls | size |
+|---|---|---|
+| PBR (default) | 27 | 220 KB |
+| `--atlas` | 5 | 274 KB |
+| `--atlas --no-detail-uvs` | 5 | 232 KB |
+
+- **Fixed layout.** Every material always lives in the same cell (`ATLAS_LAYOUT` in `src/atlas.js`;
+  cell UVs are also in `meta.atlas.cells`). So you can:
+  - repaint a car by rewriting the `Paint` cell, or tint it in a shader;
+  - share one atlas texture across a fleet;
+  - switch on brake lights by brightening the `Taillight` cell of the emissive map.
+- **UV sets:** `TEXCOORD_0` points at atlas cell centres; `TEXCOORD_1` keeps the box-projected
+  UVs (1 unit = 1 m) for grime and detail textures. Drop it with `--no-detail-uvs`.
+- **Sampling:** nearest filtering with clamp, so cells stay crisp. UVs sit at cell centres, so mipmapping is
+  safe down to 1 px per cell. Unused cells are magenta, so a wrong UV is obvious.
+- `--atlas-png` also writes the three PNGs next to the `.glb`, so artists can edit them.
 
 ### Metadata (`.json` sidecar, also embedded in the GLB as `scenes[0].extras.vehicle`)
 
@@ -74,6 +102,7 @@ Vehicle, your own raycast car) without opening the model.
 --type <name|all>   --seed <v>   --count <n>   --lod <0|1|2>   --lods
 --livery <name>     --paint <name|#hex>   --rims <spokes|dish|mesh|steel|turbine>
 --drive-side <left|right>   --colliders   --no-json   --out <dir>   --list
+--atlas   --no-detail-uvs   --atlas-png
 ```
 
 ## How it works (for whichever AI inherits this mess)
@@ -82,7 +111,8 @@ Vehicle, your own raycast car) without opening the model.
 - `src/body.js`: the lower hull is a loft of 16-point cross-sections along Z with real wheel wells (notched sections around each axle). The greenhouse is a second loft whose faces are tagged glass / pillar / trim / roof per band and station.
 - `src/details.js`: lights, grilles, bumpers, plates, mirrors, door lines, spoilers, racks, beds, cargo boxes. Lights are *conforming panels* that follow the body's own facets, so they wrap around corners.
 - `src/wheels.js`: lathe-built tire and rim with 5 rim styles.
-- `src/mesh.js`: MeshBuilder (angle-based smoothing, welding, UVs). `src/gltf.js`: dependency-free GLB writer.
+- `src/mesh.js`: MeshBuilder (angle-based smoothing, welding, UVs, atlas baking). `src/gltf.js`: dependency-free GLB writer (with embedded textures).
+- `src/atlas.js`: fixed palette-atlas layout and textures. `src/png.js`: tiny synchronous PNG encoder (Node + browser).
 - `src/livery.js`: paints (weighted like real traffic), liveries, PBR materials.
 
 Adding a vehicle type means adding an entry in `ARCHETYPES`; most types are 30 lines of numbers.

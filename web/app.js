@@ -103,6 +103,7 @@ function options() {
     livery: $('livery').value || undefined,
     paint: $('paint').value || undefined,
     rimStyle: $('rims').value || undefined,
+    materialMode: $('mats').value,
     colliderMeshes: true,
   };
 }
@@ -148,11 +149,17 @@ function showStats(v) {
   const m = v.meta, d = m.dimensions;
   const rows = [
     ['Vehicle', `${m.label}`], ['Livery / paint', `${m.livery} · ${m.paint}`], ['Rims', `${m.rim.style} · ${m.rim.color}`],
-    ['Triangles', fmt(m.stats.triangles)], ['Materials', m.stats.materials], ['File size', `${(m.stats.bytes / 1024).toFixed(0)} KB`],
+    ['Triangles', fmt(m.stats.triangles)], ['Materials / draw calls', `${m.stats.materials} / ${m.stats.drawCalls}`], ['File size', `${(m.stats.bytes / 1024).toFixed(0)} KB`],
     ['Length × width × height', `${d.length} × ${d.width} × ${d.height} m`], ['Wheelbase / track', `${d.wheelbase} / ${d.track} m`],
     ['Mass (suggested)', `${fmt(m.physics.massKg)} kg · ${m.physics.drivetrain}`], ['Wheels', `${m.wheels.length} · r ${m.wheels[0].radius} m`],
   ];
   $('stats').innerHTML = rows.map(([k, val]) => `<div><span>${k}</span><b>${val}</b></div>`).join('');
+  const img = v.scene.images?.[0];
+  $('atlas-thumb').style.display = img ? 'block' : 'none';
+  if (img) {
+    if ($('atlas-img').src) URL.revokeObjectURL($('atlas-img').src);
+    $('atlas-img').src = URL.createObjectURL(new Blob([img.bytes], { type: 'image/png' }));
+  }
 }
 
 function clearScene() {
@@ -193,7 +200,7 @@ async function showParade() {
   let x = 0;
   const items = [];
   for (const [i, t] of VEHICLE_TYPES.entries()) {
-    const vehicle = generateVehicle({ type: t, seed: `${seedBase}-${i}`, lod: +$('lod').value });
+    const vehicle = generateVehicle({ type: t, seed: `${seedBase}-${i}`, lod: +$('lod').value, materialMode: $('mats').value });
     const gltf = await loadGLB(vehicle.glb);
     const root = gltf.scene;
     const wheels = prepare(root);
@@ -220,7 +227,7 @@ function download(bytes, name, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-for (const id of ['type', 'livery', 'lod', 'paint', 'rims']) $(id).addEventListener('change', () => { if (id === 'type') refreshLiveries(); regenerate(); });
+for (const id of ['type', 'livery', 'lod', 'paint', 'rims', 'mats']) $(id).addEventListener('change', () => { if (id === 'type') refreshLiveries(); regenerate(); });
 $('seed').addEventListener('change', regenerate);
 $('roll').addEventListener('click', () => { $('seed').value = String(Math.floor(Math.random() * 99999)); regenerate(); });
 for (const id of ['wire', 'sockets', 'cols', 'night']) $(id).addEventListener('change', applyToggles);

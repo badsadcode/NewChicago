@@ -6,6 +6,8 @@
 //   materials: [{ name, pbrMetallicRoughness, emissiveFactor? }],
 //   meshes:    [{ name, primitives: [{ material: index, positions, normals, uvs, indices }] }],
 //   nodes:     [{ name, mesh?, translation?, rotation?, children?: [index], extras? }],
+//   images?:   [{ name, mimeType, bytes: Uint8Array }],   // embedded in the BIN chunk
+//   textures?: [{ source, sampler }], samplers?: [{ magFilter, minFilter, wrapS, wrapT }],
 //   roots:     [index]
 // }
 
@@ -24,7 +26,9 @@ export function writeGLB(scene, { generator = 'vehiclegen' } = {}) {
     const offset = byteLength;
     chunks.push({ bytes, offset });
     byteLength = pad4(offset + bytes.byteLength);
-    bufferViews.push({ buffer: 0, byteOffset: offset, byteLength: bytes.byteLength, target });
+    const view = { buffer: 0, byteOffset: offset, byteLength: bytes.byteLength };
+    if (target) view.target = target;
+    bufferViews.push(view);
     return bufferViews.length - 1;
   };
 
@@ -59,6 +63,7 @@ export function writeGLB(scene, { generator = 'vehiclegen' } = {}) {
           POSITION: addAccessor(p.positions, 'VEC3', ARRAY_BUFFER, true),
           NORMAL: addAccessor(p.normals, 'VEC3', ARRAY_BUFFER),
           TEXCOORD_0: addAccessor(p.uvs, 'VEC2', ARRAY_BUFFER),
+          ...(p.uvs2 ? { TEXCOORD_1: addAccessor(p.uvs2, 'VEC2', ARRAY_BUFFER) } : {}),
         },
         indices: addAccessor(p.indices, 'SCALAR', ELEMENT_ARRAY_BUFFER, true),
         mode: 4,
@@ -67,6 +72,8 @@ export function writeGLB(scene, { generator = 'vehiclegen' } = {}) {
       return prim;
     }),
   }));
+
+  const images = (scene.images ?? []).map((img) => ({ name: img.name, mimeType: img.mimeType, bufferView: addView(img.bytes) }));
 
   const nodes = scene.nodes.map((n) => {
     const out = { name: n.name };
@@ -89,6 +96,11 @@ export function writeGLB(scene, { generator = 'vehiclegen' } = {}) {
     bufferViews,
     buffers: [{ byteLength }],
   };
+  if (images.length) {
+    json.images = images;
+    json.textures = scene.textures;
+    json.samplers = scene.samplers;
+  }
   if (scene.extras) json.scenes[0].extras = scene.extras;
 
   // Assemble: header(12) + JSON chunk(8 + n) + BIN chunk(8 + m)

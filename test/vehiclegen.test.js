@@ -63,3 +63,46 @@ test('GLB passes the Khronos glTF validator with no errors', async (t) => {
     assert.equal(report.issues.numErrors, 0, `${type} LOD${lod}: ${JSON.stringify(errors.slice(0, 3))}`);
   }
 });
+
+// ---------- atlas mode ----------
+
+function readGLBJson(glb) {
+  const dv = new DataView(glb.buffer, glb.byteOffset);
+  const len = dv.getUint32(12, true);
+  return JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + len)));
+}
+
+test('atlas mode: one material, one primitive per mesh, three embedded PNGs', () => {
+  for (const type of VEHICLE_TYPES) {
+    const v = generateVehicle({ type, seed: 11, materialMode: 'atlas' });
+    const json = readGLBJson(v.glb);
+    assert.equal(json.materials.length, 1, type);
+    assert.equal(json.images.length, 3);
+    for (const m of json.meshes) assert.equal(m.primitives.length, 1, `${type} ${m.name}`);
+    assert.ok(json.meshes[0].primitives[0].attributes.TEXCOORD_1 !== undefined, 'detail UVs kept');
+    assert.equal(v.stats.drawCalls, 1 + 2 * 2, type); // body + 4 wheels
+    for (const img of v.scene.images) assert.deepEqual([...img.bytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+  }
+});
+
+test('atlas mode: fixed layout and determinism', () => {
+  const a = generateVehicle({ type: 'sedan', seed: 3, materialMode: 'atlas' });
+  const b = generateVehicle({ type: 'bus', seed: 8, materialMode: 'atlas' });
+  assert.deepEqual(a.meta.atlas.cells.Paint.uv, b.meta.atlas.cells.Paint.uv, 'same cell on every vehicle');
+  assert.deepEqual(a.glb, generateVehicle({ type: 'sedan', seed: 3, materialMode: 'atlas' }).glb);
+  const slim = generateVehicle({ type: 'sedan', seed: 3, materialMode: 'atlas', detailUVs: false });
+  assert.equal(readGLBJson(slim.glb).meshes[0].primitives[0].attributes.TEXCOORD_1, undefined);
+  assert.ok(slim.stats.bytes < a.stats.bytes);
+  assert.throws(() => generateVehicle({ materialMode: 'vertexcolors' }), /Unknown materialMode/);
+});
+
+test('atlas GLB passes the Khronos glTF validator with no errors or warnings', async (t) => {
+  let validator;
+  try { validator = await import('gltf-validator'); } catch { return t.skip('gltf-validator not installed (npm i)'); }
+  for (const type of VEHICLE_TYPES) for (const detailUVs of [true, false]) {
+    const v = generateVehicle({ type, seed: 'atlas', materialMode: 'atlas', detailUVs, lod: detailUVs ? 0 : 2 });
+    const r = await validator.default.validateBytes(v.glb);
+    assert.equal(r.issues.numErrors, 0, `${type}: ${JSON.stringify(r.issues.messages.slice(0, 3))}`);
+    assert.equal(r.issues.numWarnings, 0, `${type} warnings: ${JSON.stringify(r.issues.messages.slice(0, 3))}`);
+  }
+});
