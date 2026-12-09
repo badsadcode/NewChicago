@@ -95,6 +95,7 @@ export function materialLibrary(livery, spec) {
     Brake: pbr('Brake', srgb('#2b2c2f'), 0.7, 0.45),
     Underbody: pbr('Underbody', srgb('#0e0e0f'), 0.0, 0.95),
     Bed: pbr('Bed', srgb('#202124'), 0.0, 0.85),
+    Interior: pbr('Interior', srgb('#2a2b2e'), 0.0, 0.85),
     Plate: pbr('Plate', srgb('#e8e6dc'), 0.0, 0.5),
     Cargo: pbr('Cargo', srgb(spec.type === 'boxtruck' ? '#eceeee' : '#ffffff'), 0.1, 0.55),
     Headlight: emissive('Headlight', srgb('#f4f4f0'), [1.0, 0.97, 0.88]),

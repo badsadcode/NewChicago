@@ -24,6 +24,7 @@ Usage: vehiclegen [options]
   --rims <style>        ${RIM_STYLES.join(', ')}
   --drive-side <l|r>    driver seat socket side (default: left)
   --colliders           also export collider boxes as mesh nodes (COL_*)
+  --openable            doors, hood, trunk/tailgate as separate hinged nodes (+ interior)
   --atlas               one material + palette atlas texture: 1 draw call per mesh
   --no-detail-uvs       with --atlas: drop the TEXCOORD_1 detail UVs (smaller files)
   --atlas-png           with --atlas: also write the atlas PNGs next to the .glb
@@ -48,6 +49,7 @@ function parseArgs(argv) {
       case '--rims': a.rimStyle = next(); break;
       case '--drive-side': a.driveSide = next().startsWith('r') ? 'right' : 'left'; break;
       case '--colliders': a.colliderMeshes = true; break;
+      case '--openable': a.openable = true; break;
       case '--atlas': a.materialMode = 'atlas'; break;
       case '--no-detail-uvs': a.detailUVs = false; break;
       case '--atlas-png': a.atlasPng = true; break;

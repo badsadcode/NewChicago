@@ -13,7 +13,7 @@ import { encodePNG } from './png.js';
 export const ATLAS_LAYOUT = [
   'Paint', 'Paint2', 'Roof', 'Glass', 'Trim', 'Grille', 'Chrome', 'Rubber',
   'Rim', 'Brake', 'Underbody', 'Bed', 'Plate', 'Cargo', 'Headlight', 'Taillight',
-  'Indicator', 'TaxiSign', 'LightRed', 'LightBlue', 'DestSign',
+  'Indicator', 'TaxiSign', 'LightRed', 'LightBlue', 'DestSign', 'Interior',
 ];
 
 export const ATLAS_COLS = 8, ATLAS_ROWS = 4, ATLAS_CELL = 8; // 64 x 32 px

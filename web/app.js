@@ -104,6 +104,7 @@ function options() {
     paint: $('paint').value || undefined,
     rimStyle: $('rims').value || undefined,
     materialMode: $('mats').value,
+    openable: $('openable').checked,
     colliderMeshes: true,
   };
 }
@@ -151,6 +152,7 @@ function showStats(v) {
     ['Vehicle', `${m.label}`], ['Livery / paint', `${m.livery} · ${m.paint}`], ['Rims', `${m.rim.style} · ${m.rim.color}`],
     ['Triangles', fmt(m.stats.triangles)], ['Materials / draw calls', `${m.stats.materials} / ${m.stats.drawCalls}`], ['File size', `${(m.stats.bytes / 1024).toFixed(0)} KB`],
     ['Length × width × height', `${d.length} × ${d.width} × ${d.height} m`], ['Wheelbase / track', `${d.wheelbase} / ${d.track} m`],
+    ...(m.panels.length ? [['Openable panels', m.panels.map((p) => p.name.replace('Door_', '')).join(' · ')]] : []),
     ['Mass (suggested)', `${fmt(m.physics.massKg)} kg · ${m.physics.drivetrain}`], ['Wheels', `${m.wheels.length} · r ${m.wheels[0].radius} m`],
   ];
   $('stats').innerHTML = rows.map(([k, val]) => `<div><span>${k}</span><b>${val}</b></div>`).join('');
@@ -227,6 +229,7 @@ function download(bytes, name, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+$('openable').addEventListener('change', () => { $('open').disabled = !$('openable').checked; if (!$('openable').checked) $('open').checked = false; regenerate(); });
 for (const id of ['type', 'livery', 'lod', 'paint', 'rims', 'mats']) $(id).addEventListener('change', () => { if (id === 'type') refreshLiveries(); regenerate(); });
 $('seed').addEventListener('change', regenerate);
 $('roll').addEventListener('click', () => { $('seed').value = String(Math.floor(Math.random() * 99999)); regenerate(); });
@@ -246,6 +249,7 @@ window.addEventListener('keydown', (e) => { if (e.key === 'r' && e.target.tagNam
 
 // ---------- loop ----------
 const clock = new THREE.Clock();
+let openT = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   if (current && $('spin').checked) current.root.rotation.y += dt * 0.35;
@@ -254,6 +258,14 @@ renderer.setAnimationLoop(() => {
       const r = v.vehicle.meta.wheels[0].radius;
       for (const w of v.wheels) w.rotation.x += (dt * 6) / r; // 6 m/s, positive about local +X rolls forward
     }
+  }
+  // Openable panels: glTF extras arrive as userData.panel = { axis, openAngleDeg }.
+  openT += (($('open').checked ? 1 : 0) - openT) * Math.min(1, dt * 3);
+  for (const v of [current, ...parade].filter(Boolean)) {
+    v.root.traverse((o) => {
+      const p = o.userData.panel;
+      if (p) o.quaternion.setFromAxisAngle(new THREE.Vector3(...p.axis), THREE.MathUtils.degToRad(p.openAngleDeg) * openT);
+    });
   }
   controls.update();
   renderer.render(scene, camera);

@@ -15,6 +15,7 @@ import { buildWheel, RIM_STYLES } from './wheels.js';
 import { addDetails } from './details.js';
 import { resolveLivery, materialLibrary, materialAliases, PAINTS } from './livery.js';
 import { writeGLB } from './gltf.js';
+import { panelLayout, resolveHinges, extractPanels, addInterior } from './panels.js';
 import { ATLAS_LAYOUT, ATLAS_COLS, ATLAS_ROWS, ATLAS_CELL, atlasCellUV, buildAtlas, atlasMaterial } from './atlas.js';
 
 export { VEHICLE_TYPES, ARCHETYPES, PAINTS, RIM_STYLES, ATLAS_LAYOUT };
@@ -66,6 +67,7 @@ function detailConfig(arch, spec, rng, opts) {
  * @param {boolean} [opts.colliderMeshes=false] also export collider boxes as hidden-able mesh nodes
  * @param {'pbr'|'atlas'} [opts.materialMode='pbr'] 'pbr': named materials, no textures.
  *        'atlas': ONE material + a 64x32 palette atlas, one primitive (draw call) per mesh.
+ * @param {boolean} [opts.openable=false] doors, hood, trunk/tailgate as separate hinged nodes (+ interior)
  * @param {boolean} [opts.detailUVs=true] atlas mode: keep box-projected UVs as TEXCOORD_1
  * @returns {{ glb: Uint8Array, meta: object, scene: object, stats: object }}
  */
@@ -86,12 +88,21 @@ export function generateVehicle(opts = {}) {
   if (spec.type === 'bus' && livery.paint2) spec.paint2Zone = [spec.zRear, spec.zFront];
 
   // ---- geometry ----
+  spec.panels = panelLayout(spec); // always: shut lines + station layout stay identical either way
   const shape = new BodyShape(spec);
   const body = new MeshBuilder('Body');
   buildLowerBody(body, shape, lod);
   if (spec.cabin) buildCabin(body, shape, lod);
   const sockets = [];
   addDetails({ mb: body, shape, spec, lod, rng: rng.fork('detailgeo'), sockets, livery });
+
+  // Openable panels: hinge them, cut them out of the body, add something to look at inside.
+  let panelMeshes = [];
+  if (opts.openable && spec.panels.length) {
+    resolveHinges(spec.panels, shape, spec);
+    addInterior(body, shape, spec, spec.panels);
+    panelMeshes = extractPanels(body, spec.panels);
+  }
 
   const wheelL = buildWheel(spec.wheel, lod);
   const wheelR = wheelL.mirroredX();
@@ -125,6 +136,7 @@ export function generateVehicle(opts = {}) {
   };
 
   const meshes = [bake(body, 'Body'), bake(wheelL, 'Wheel_L'), bake(wheelR, 'Wheel_R')];
+  const panelMeshIndex = panelMeshes.map((e) => { meshes.push(bake(e.mb, e.panel.name)); return meshes.length - 1; });
 
   // ---- colliders (simple compound boxes; engine-agnostic) ----
   const colliders = [];
@@ -157,6 +169,12 @@ export function generateVehicle(opts = {}) {
       children.push(add({ name, mesh: side === 'L' ? 1 : 2, translation: [x, spec.wheel.r, a.z], extras: { wheel: true, steer: a.steer, radius: spec.wheel.r } }));
     }
   }
+  const panelsMeta = panelMeshes.map((e, i) => {
+    const p = e.panel;
+    const extras = { panel: { kind: p.kind, axis: p.axis, openAngleDeg: p.openAngleDeg } };
+    children.push(add({ name: p.name, mesh: panelMeshIndex[i], translation: p.hinge, extras }));
+    return { name: p.name, kind: p.kind, hinge: r3(p.hinge), axis: p.axis, openAngleDeg: p.openAngleDeg };
+  });
   const socketRoot = [];
   for (const s of sockets) socketRoot.push(add({ name: `Socket_${s.name}`, translation: s.t, rotation: s.r, extras: { socket: s.name } }));
   if (socketRoot.length) children.push(add({ name: 'Sockets', children: socketRoot }));
@@ -198,6 +216,7 @@ export function generateVehicle(opts = {}) {
       colliders: colliders.map((c) => ({ name: c.name, shape: 'box', center: r3(c.center), size: r3(c.size) })),
     },
     wheels,
+    panels: panelsMeta,
     sockets: sockets.map((s) => ({ name: s.name, position: r3(s.t), facing: s.r ? '-Z' : '+Z' })),
     materialMode,
     materials: atlasMode ? ['VehicleAtlas'] : usedNames,
@@ -236,10 +255,12 @@ export function generateVehicle(opts = {}) {
   const glb = writeGLB(scene, { generator: `vehiclegen ${VERSION}` });
   const tri = (m) => m.primitives.reduce((s, p) => s + p.indices.length / 3, 0);
   const stats = {
-    triangles: tri(meshes[0]) + tri(meshes[1]) * spec.axles.length + tri(meshes[2]) * spec.axles.length,
+    triangles: tri(meshes[0]) + tri(meshes[1]) * spec.axles.length + tri(meshes[2]) * spec.axles.length
+      + panelMeshIndex.reduce((sum, i) => sum + tri(meshes[i]), 0),
     bodyTriangles: tri(meshes[0]), wheelTriangles: tri(meshes[1]),
     materials: atlasMode ? 1 : usedNames.length,
-    drawCalls: meshes[0].primitives.length + (meshes[1].primitives.length + meshes[2].primitives.length) * spec.axles.length,
+    drawCalls: meshes[0].primitives.length + (meshes[1].primitives.length + meshes[2].primitives.length) * spec.axles.length
+      + panelMeshIndex.reduce((sum, i) => sum + meshes[i].primitives.length, 0),
     bytes: glb.byteLength,
   };
   meta.stats = stats;

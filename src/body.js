@@ -5,6 +5,8 @@
 // live in BodyShape so the detail pass (lights, mirrors, ...) can ask
 // "how wide / how tall is the body at z?" and stick parts onto the surface.
 
+import { panelStations, panelAt } from './panels.js';
+
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const smooth01 = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 
@@ -98,7 +100,7 @@ export class BodyShape {
     return Math.min(y, this.lowerTop(z) - 0.08);
   }
 
-  /** Lower-hull cross-section at z: 16 points, CCW in (x, y). */
+  /** Lower-hull cross-section at z: 18 points, CCW in (x, y). */
   lowerSection(z) {
     const s = this.spec, L = s.lower;
     const hw = this.halfW(z);
@@ -114,6 +116,8 @@ export class BodyShape {
       [tub, base],
       [tub, ay],
       [hw - ri + fl * 0.5, ay],
+      // sill line: doors end here, the rocker (or cladding) sits below
+      [hw - ri + fl * 0.5 + (ri + fl * 0.5) * 0.35, ay + (top - ay) * 0.14],
       [hw + fl, ay + (top - ay) * 0.45],
       [hw - sh + fl * 0.3, top - sr],
       [hw - sh - sr * 1.2, top],
@@ -134,7 +138,7 @@ export class BodyShape {
   /** x of the outer body surface on the +x side at height y (clamped to the side band). */
   surfaceX(z, y) {
     const r = this.lowerSection(z);
-    const pts = [r[3], r[4], r[5], r[6]]; // rocker -> widest -> shoulder -> top edge
+    const pts = [r[3], r[4], r[5], r[6], r[7]]; // rocker -> sill -> widest -> shoulder -> top edge
     if (y <= pts[0][1]) return pts[0][0];
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
@@ -172,10 +176,13 @@ export class BodyShape {
 }
 
 // Lower hull band indices (see lowerSection): which faces are which.
-const UNDER = new Set([0, 1, 2, 13, 14, 15]);
-const ROCKER = new Set([3, 12]);
-const SIDE = new Set([4, 11]);
-const TOP = new Set([6, 7, 8, 9]);
+//  0 bottom | 1 well wall | 2 well ceiling | 3 rocker | 4 door low | 5 door high | 6 shoulder
+//  7..10 top (hood / roof base / deck) | 11..17 mirror of 6..0 on the -x side
+const UNDER = new Set([0, 1, 2, 15, 16, 17]);
+const ROCKER = new Set([3, 14]);
+const SIDE = new Set([4, 5, 12, 13]);
+const TOP = new Set([7, 8, 9, 10]);
+const DOOR_L = new Set([4, 5, 6]), DOOR_R = new Set([11, 12, 13]);
 
 /** Station z-values for a loft: uniform + every key + dense around arches & corners. */
 function lowerStations(shape, lod) {
@@ -194,6 +201,7 @@ function lowerStations(shape, lod) {
   }
   if (s.paint2Zone) z.push(...s.paint2Zone);
   if (s.bed) z.push(s.bed.z1, s.bed.z1 - 0.01);
+  z.push(...panelStations(s.panels ?? []));
   return uniqSorted(z).filter((v) => v >= shape.z0 - 1e-6 && v <= shape.z1 + 1e-6);
 }
 
@@ -213,7 +221,16 @@ export function buildLowerBody(mb, shape, lod) {
     if (SIDE.has(band)) return sidePaint(z);
     if (s.bed && TOP.has(band) && z < s.bed.z1 - 0.005) return 'Bed';
     return 'Paint';
-  }, { closed: true });
+  }, {
+    closed: true,
+    tagFn: (seg, band) => {
+      const z = mid(seg), P = s.panels ?? [];
+      if (DOOR_L.has(band)) return panelAt(P, z, 'side', 'L');
+      if (DOOR_R.has(band)) return panelAt(P, z, 'side', 'R');
+      if (TOP.has(band)) return panelAt(P, z, 'top');
+      return null;
+    },
+  });
 
   // End caps (front fascia / rear panel). Fan from centroid.
   mb.newGroup();
@@ -234,6 +251,7 @@ function cabinStations(shape, lod) {
   if (C.sideGlass) z.push(...C.sideGlass);
   if (C.sunroof) z.push(...C.sunroof);
   for (const g of C.glassTop) z.push(...g);
+  z.push(...panelStations(shape.spec.panels ?? []));
   return uniqSorted(z).filter((v) => v >= z0 - 1e-6 && v <= z1 + 1e-6);
 }
 
@@ -266,6 +284,14 @@ export function buildCabin(mb, shape, lod) {
       default: // 4, 7
         return glassTop(z) ? 'Glass' : 'Roof';
     }
+  }, {
+    tagFn: (seg, band) => {
+      const z = mid(seg), P = s.panels ?? [];
+      // window frame + glass ride with the door; at the very back they ride with a liftgate
+      if (band <= 2) return panelAt(P, z, 'side', 'L') ?? panelAt(P, z, 'cabin');
+      if (band >= 9) return panelAt(P, z, 'side', 'R') ?? panelAt(P, z, 'cabin');
+      return panelAt(P, z, 'cabin');
+    },
   });
 
   // Caps where the greenhouse ends with real height (wagon tailgates, bus faces, pickup cab backs).
@@ -290,7 +316,10 @@ export function buildCabin(mb, shape, lod) {
       sec.capGlass = { yLo, yHi, halfW: xAt(yHi), z: sec.ring[0][2] + zOff };
     }
   };
+  const prevTag = mb.tag;
+  if ((s.panels ?? []).some((p) => p.kind === 'liftgate')) mb.tag = 'Tailgate';
   capSide(secs[0], false);
+  mb.tag = prevTag;
   capSide(secs[secs.length - 1], true);
   return { zs, secs };
 }

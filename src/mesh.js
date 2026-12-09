@@ -47,8 +47,10 @@ export function roundedRect(u0, u1, v0, v1, rLo, rHi, n = 4) {
 export class MeshBuilder {
   constructor(name = 'Mesh') {
     this.name = name;
-    this.tris = []; // { p: [a,b,c], mat, group }
+    this.tris = []; // { p: [a,b,c], mat, group, tag }
     this.group = 0;
+    /** Current panel tag (e.g. 'Door_FL', 'Hood'); null = fixed body. Stamped on every new triangle. */
+    this.tag = null;
   }
 
   /** Start a new smoothing group: normals never blend across groups. */
@@ -58,7 +60,7 @@ export class MeshBuilder {
   tri(a, b, c, mat) {
     const n = v3.cross(v3.sub(b, a), v3.sub(c, a));
     if (v3.len(n) < EPS_AREA) return;
-    this.tris.push({ p: [a, b, c], mat, group: this.group });
+    this.tris.push({ p: [a, b, c], mat, group: this.group, tag: this._tagOverride !== undefined ? this._tagOverride : this.tag });
   }
 
   /** a,b,c,d counter-clockwise from outside. Splits along the shorter diagonal. */
@@ -82,16 +84,18 @@ export class MeshBuilder {
    * (ring[i] -> ring[i+1]) x (ring[i] -> nextRing[i]) points outward.
    * matFn(segment, band) -> material name.
    */
-  loft(rings, matFn, { closed = false } = {}) {
+  loft(rings, matFn, { closed = false, tagFn = null } = {}) {
     const n = rings[0].length;
     const bands = closed ? n : n - 1;
     for (let s = 0; s < rings.length - 1; s++) {
       const r0 = rings[s], r1 = rings[s + 1];
       for (let i = 0; i < bands; i++) {
         const j = (i + 1) % n;
+        if (tagFn) this._tagOverride = tagFn(s, i) ?? this.tag;
         this.quad(r0[i], r0[j], r1[j], r1[i], matFn(s, i));
       }
     }
+    delete this._tagOverride;
   }
 
   /** Axis-aligned box. */
@@ -177,13 +181,14 @@ export class MeshBuilder {
   }
 
   /** Append another builder's triangles, optionally transformed by fn(p). */
-  merge(other, fn = (p) => p, { flip = false } = {}) {
+  /** tag: undefined keeps the source tags (or this builder's current tag if they have none); a value overrides. */
+  merge(other, fn = (p) => p, { flip = false, tag } = {}) {
     const base = this.group;
     let maxG = 0;
     for (const t of other.tris) {
       const p = t.p.map(fn);
       if (flip) [p[1], p[2]] = [p[2], p[1]];
-      this.tris.push({ p, mat: t.mat, group: base + t.group + 1 });
+      this.tris.push({ p, mat: t.mat, group: base + t.group + 1, tag: tag !== undefined ? tag : t.tag ?? this.tag });
       maxG = Math.max(maxG, t.group + 1);
     }
     this.group = base + maxG + 1;
@@ -211,6 +216,43 @@ export class MeshBuilder {
    * Bake to primitives: [{ material, positions, normals, uvs, indices }].
    * smoothAngle: faces meeting at less than this angle share normals.
    */
+  /**
+   * Compute auto-smoothed corner normals now and store them on each triangle (t.n).
+   * Used before cutting panels out of the body, so a closed door shades exactly
+   * like the uncut body did: no seams when you swap an openable car for a plain one.
+   */
+  bakeNormals(smoothAngle = 35) {
+    const cosT = Math.cos((smoothAngle * Math.PI) / 180) - 1e-6;
+    const q = (x) => Math.round(x * 1e5);
+    const pkey = (p, g) => `${g}|${q(p[0])},${q(p[1])},${q(p[2])}`;
+    const faces = this.tris.map((t) => {
+      const c = v3.cross(v3.sub(t.p[1], t.p[0]), v3.sub(t.p[2], t.p[0]));
+      const area = v3.len(c);
+      return { n: v3.scale(c, 1 / area), area };
+    });
+    const adj = new Map();
+    this.tris.forEach((t, fi) => {
+      for (const p of t.p) {
+        const k = pkey(p, t.group);
+        let l = adj.get(k);
+        if (!l) adj.set(k, (l = []));
+        l.push(fi);
+      }
+    });
+    this.tris.forEach((t, fi) => {
+      const fn = faces[fi].n;
+      t.n = t.p.map((p) => {
+        let n = [0, 0, 0];
+        for (const fj of adj.get(pkey(p, t.group))) {
+          const f = faces[fj];
+          if (v3.dot(f.n, fn) >= cosT) n = v3.add(n, v3.scale(f.n, f.area));
+        }
+        return v3.len(n) > 1e-12 ? v3.norm(n) : fn;
+      });
+    });
+    return this;
+  }
+
   /**
    * atlasUV: optional (materialName) => [u, v]. When given, everything bakes into
    * ONE primitive: TEXCOORD_0 points at the material's atlas cell and the
@@ -249,16 +291,21 @@ export class MeshBuilder {
     this.tris.forEach((t, fi) => {
       const fn = faces[fi].n;
       const prim = getPrim(atlasUV ? 'Atlas' : t.mat);
+      let corner = 0;
       const cell = atlasUV ? atlasUV(t.mat) : null;
       // Box projection: pick the dominant axis of the face normal.
       const ax = Math.abs(fn[0]), ay = Math.abs(fn[1]), az = Math.abs(fn[2]);
       for (const p of t.p) {
-        let n = [0, 0, 0];
-        for (const fj of adj.get(pkey(p, t.group))) {
-          const f = faces[fj];
-          if (v3.dot(f.n, fn) >= cosT) n = v3.add(n, v3.scale(f.n, f.area));
+        let n;
+        if (t.n) n = t.n[corner++]; // pre-baked (see bakeNormals)
+        else {
+          n = [0, 0, 0];
+          for (const fj of adj.get(pkey(p, t.group))) {
+            const f = faces[fj];
+            if (v3.dot(f.n, fn) >= cosT) n = v3.add(n, v3.scale(f.n, f.area));
+          }
+          n = v3.len(n) > 1e-12 ? v3.norm(n) : fn;
         }
-        n = v3.len(n) > 1e-12 ? v3.norm(n) : fn;
         let uv;
         if (ax >= ay && ax >= az) uv = [p[2] * Math.sign(fn[0] || 1), -p[1]];
         else if (ay >= az) uv = [p[0], p[2] * Math.sign(fn[1] || 1)];

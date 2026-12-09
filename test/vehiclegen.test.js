@@ -106,3 +106,48 @@ test('atlas GLB passes the Khronos glTF validator with no errors or warnings', a
     assert.equal(r.issues.numWarnings, 0, `${type} warnings: ${JSON.stringify(r.issues.messages.slice(0, 3))}`);
   }
 });
+
+// ---------- openable panels ----------
+
+test('openable: hinged panels with sane axes, angles and hinge positions', () => {
+  const expect = { sedan: ['Door_FL', 'Door_FR', 'Hood', 'Trunk'], wagon: ['Hood', 'Tailgate'], pickup: ['Door_FL', 'Hood', 'Tailgate'] };
+  for (const type of VEHICLE_TYPES) for (let seed = 0; seed < 6; seed++) {
+    const v = generateVehicle({ type, seed, openable: true });
+    const names = v.meta.panels.map((p) => p.name);
+    for (const n of expect[type] ?? []) assert.ok(names.includes(n), `${type}/${seed} missing ${n}: ${names}`);
+    if (type === 'bus') assert.equal(names.length, 0);
+    const json = readGLBJson(v.glb);
+    for (const p of v.meta.panels) {
+      assert.equal(Math.hypot(...p.axis), 1);
+      const node = json.nodes.find((n) => n.name === p.name);
+      assert.ok(node && node.mesh !== undefined, `${p.name} node`);
+      assert.deepEqual(node.translation.map((x) => +x.toFixed(3)), p.hinge, `${p.name} pivot = hinge`);
+      if (p.kind === 'door') {
+        assert.equal(Math.sign(p.hinge[0]), p.name.endsWith('L') ? 1 : -1, 'left door on +X');
+        assert.equal(Math.sign(p.openAngleDeg), p.name.endsWith('L') ? -1 : 1, 'swings outward');
+      }
+      if (p.kind === 'hood') assert.ok(p.openAngleDeg < 0, 'hood front goes up');
+    }
+  }
+});
+
+test('openable is opt-in and deterministic', () => {
+  const plain = generateVehicle({ type: 'sedan', seed: 4 });
+  assert.equal(plain.meta.panels.length, 0);
+  const a = generateVehicle({ type: 'sedan', seed: 4, openable: true });
+  assert.deepEqual(a.glb, generateVehicle({ type: 'sedan', seed: 4, openable: true }).glb);
+  assert.ok(a.stats.triangles > plain.stats.triangles, 'interior + inner skins add triangles');
+  const at = generateVehicle({ type: 'sedan', seed: 4, openable: true, materialMode: 'atlas' });
+  assert.equal(at.stats.drawCalls, 5 + at.meta.panels.length, 'atlas: one draw call per panel too');
+});
+
+test('openable GLB passes the Khronos glTF validator', async (t) => {
+  let validator;
+  try { validator = await import('gltf-validator'); } catch { return t.skip('gltf-validator not installed (npm i)'); }
+  for (const type of VEHICLE_TYPES) for (const materialMode of ['pbr', 'atlas']) {
+    const v = generateVehicle({ type, seed: 'doors', openable: true, materialMode });
+    const r = await validator.default.validateBytes(v.glb);
+    assert.equal(r.issues.numErrors, 0, `${type}/${materialMode}: ${JSON.stringify(r.issues.messages.slice(0, 3))}`);
+    assert.equal(r.issues.numWarnings, 0, `${type}/${materialMode} warnings: ${JSON.stringify(r.issues.messages.slice(0, 3))}`);
+  }
+});

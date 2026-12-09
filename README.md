@@ -54,6 +54,40 @@ Every dimension is sampled from real-world ranges in meters (a sedan is ~4.5–4
 | LODs | `lod: 0/1/2` ≈ 7.5k / 5k / 3k triangles for a car (wheels included) |
 | Deterministic | same seed + options = byte-identical file |
 
+### Openable panels: doors, hood, trunk, tailgates
+
+```bash
+node cli/vehiclegen.js --type sedan --seed 1 --openable
+```
+
+![doors open](docs/doors-open.png)
+
+`openable: true` (CLI `--openable`) cuts the doors, hood and trunk/tailgate out of the body
+as **separate nodes, each with its origin on its hinge**. To open one, rotate it about its
+local `axis` by `openAngleDeg` (right-hand rule). Closed is identity rotation, so animating a
+door is one quaternion. The data is in each node's glTF `extras.panel` and in `meta.panels`:
+
+```json
+{ "name": "Door_FL", "kind": "door", "hinge": [0.93, 0.79, 1.04], "axis": [0, 1, 0], "openAngleDeg": -68 }
+```
+
+| Kind | Nodes | Hinge | Opens |
+|---|---|---|---|
+| `door` | `Door_FL/FR` (+ `Door_RL/RR` on 4-doors) | front edge, vertical axis | rear edge swings out |
+| `hood` | `Hood` | rear edge (cowl), X axis | front goes up |
+| `trunk` | `Trunk` (sedans, coupes, muscle) | front edge, X axis | rear goes up; spoilers ride along |
+| `liftgate` | `Tailgate` (hatchback, wagon, SUV, van) | roof rear edge | swings up and back |
+| `dropgate` | `Tailgate` (pickup) | bed floor | folds down |
+
+- **Closed = identical.** Normals are computed on the whole body *before* the panels are cut out,
+  so a closed openable car renders the same as a plain one (checked pixel by pixel), and swapping
+  between them causes no visual pop.
+- **Not paper-thin.** Panels get an inside skin, and the body gets a body-shaped dark cabin shell with
+  seats, dash and steering wheel, an engine bay with an engine, and a trunk or cargo cavity.
+  These are only visible when something is open.
+- **Draw calls:** one more per panel (in atlas mode, exactly one per panel).
+- Off by default. Buses have no openable panels (yet).
+
 ### Atlas mode: one material, one draw call per mesh
 
 ```bash
@@ -102,7 +136,7 @@ Vehicle, your own raycast car) without opening the model.
 --type <name|all>   --seed <v>   --count <n>   --lod <0|1|2>   --lods
 --livery <name>     --paint <name|#hex>   --rims <spokes|dish|mesh|steel|turbine>
 --drive-side <left|right>   --colliders   --no-json   --out <dir>   --list
---atlas   --no-detail-uvs   --atlas-png
+--openable   --atlas   --no-detail-uvs   --atlas-png
 ```
 
 ## How it works (for whichever AI inherits this mess)
@@ -112,6 +146,7 @@ Vehicle, your own raycast car) without opening the model.
 - `src/details.js`: lights, grilles, bumpers, plates, mirrors, door lines, spoilers, racks, beds, cargo boxes. Lights are *conforming panels* that follow the body's own facets, so they wrap around corners.
 - `src/wheels.js`: lathe-built tire and rim with 5 rim styles.
 - `src/mesh.js`: MeshBuilder (angle-based smoothing, welding, UVs, atlas baking). `src/gltf.js`: dependency-free GLB writer (with embedded textures).
+- `src/panels.js`: openable panels. Layout comes first (so lofts put stations on panel edges); geometry tags triangles while building; then hinges are resolved and panels cut into hinge-local meshes; interiors added.
 - `src/atlas.js`: fixed palette-atlas layout and textures. `src/png.js`: tiny synchronous PNG encoder (Node + browser).
 - `src/livery.js`: paints (weighted like real traffic), liveries, PBR materials.
 

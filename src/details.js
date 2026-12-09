@@ -224,34 +224,23 @@ export function addDetails({ mb, shape, spec, lod, rng, sockets, livery }) {
     panelZ(part, sx + 0.08 * scale, sx + 0.16 * scale, ym - 0.045 * scale, ym + 0.045 * scale, zm - 0.036 * scale, -1, 'Chrome');
     bothSides(mb, part);
 
-    if (fineDetail && ['notch', 'fast', 'hatch', 'wagon', 'suv', 'pickup', 'van'].includes(s.style)) {
-      const doorFront = Math.min(C.zA0 + 0.02, s.zFA - s.archR - 0.06);
-      const edges = [doorFront];
-      const handles = [];
-      const p0 = C.pillars[0];
-      if (p0) {
-        edges.push(p0.z + p0.w / 2);
-        handles.push(p0.z + p0.w / 2 + 0.16);
-        if (s.doors === 4 && s.style !== 'van') {
-          edges.push(p0.z - p0.w / 2);
-          const rearEdge = Math.max(s.zRA + s.archR * 0.75, C.zC1 - 0.05);
-          if (rearEdge < p0.z - 0.5) { edges.push(rearEdge); handles.push(rearEdge + 0.16); }
-        }
-      } else if (s.style === 'pickup' || s.style === 'van') {
-        const e = s.style === 'pickup' ? C.zC0 + 0.05 : C.zA1 - 0.85;
-        edges.push(e); handles.push(e + 0.16);
-      }
+    // Door shut lines + handles, from the same panel layout the openable doors use.
+    const doorsL = (s.panels ?? []).filter((p) => p.kind === 'door' && p.side === 'L');
+    if (fineDetail && doorsL.length) {
       const lines = new MeshBuilder();
+      const edges = [...new Set(doorsL.flatMap((d) => d.z))];
       for (const z of edges) {
         const top = shape.lowerTop(z) - 0.03;
-        const bot = Math.max(shape.archY(z) + 0.04, shape.bottomBase(z) + 0.06);
+        const bot = shape.lowerSection(z)[4][1] + 0.01; // sill line
         if (top - bot > 0.15) lines.merge(sidePanel(shape, z - 0.004, z + 0.004, bot, top, 'Trim', { off: 0.003, nz: 1 }));
       }
-      for (const z of handles) {
-        const y = shape.lowerTop(z) - 0.09;
-        lines.merge(sidePanel(shape, z - 0.07, z, y - 0.012, y + 0.012, D.handleMat, { off: 0.008, nz: 1, ny: 1 }));
-      }
       bothSides(mb, lines);
+      for (const d of doorsL) {
+        const z = d.z[0] + 0.16, y = shape.lowerTop(z) - 0.09;
+        const h = sidePanel(shape, z - 0.07, z, y - 0.012, y + 0.012, D.handleMat, { off: 0.008, nz: 1, ny: 1 });
+        mb.merge(h, undefined, { tag: d.name });
+        mb.merge(h.mirroredX(), undefined, { tag: d.name.replace(/L$/, 'R') });
+      }
     }
   }
 
@@ -269,8 +258,10 @@ export function addDetails({ mb, shape, spec, lod, rng, sockets, livery }) {
     wall.prismY([...outer, ...inner.reverse()], floor - 0.02, wallTop, 'Paint');
     bothSides(mb, wall);
     const hx = shape.halfW(z0 + 0.05) - t;
+    mb.tag = (s.panels ?? []).some((p) => p.kind === 'dropgate') ? 'Tailgate' : null;
     mb.box([0, (floor + wallTop) / 2 - 0.01, z0 + 0.03], [2 * hx, wallTop - floor - 0.02, 0.06], 'Paint');
     if (fineDetail) panelZ(mb, -0.15, 0.15, wallTop - 0.12, wallTop - 0.08, z0 - 0.003, -1, D.handleMat);
+    mb.tag = null;
   }
 
   // ---------- box truck cargo + frame ----------
@@ -351,6 +342,8 @@ export function addDetails({ mb, shape, spec, lod, rng, sockets, livery }) {
   // ---------- spoiler / scoop ----------
   if (D.spoiler && s.style !== 'truck' && s.style !== 'bus') {
     const zw = zR + rng.range(0.12, 0.2);
+    const trunk = (s.panels ?? []).find((p) => p.kind === 'trunk');
+    mb.tag = trunk && zw > trunk.z[0] && zw < trunk.z[1] ? 'Trunk' : null;
     const yd = shape.lowerTop(zw) + s.lower.crown;
     const span = shape.halfW(zw) - 0.06;
     if (D.spoiler === 'wing') {
@@ -365,11 +358,14 @@ export function addDetails({ mb, shape, spec, lod, rng, sockets, livery }) {
       mb.prismX([[yd - 0.02, zR + 0.02], [yd + 0.06, zR + 0.01], [yd - 0.02, zR + 0.2]], -span, span, D.spoilerMat);
     }
   }
+  mb.tag = null;
   if (D.scoop) {
+    mb.tag = (s.panels ?? []).some((p) => p.kind === 'hood') ? 'Hood' : null;
     const zs = (C.zA0 + zF) / 2 + 0.05;
     const ys = shape.lowerTop(zs) + s.lower.crown - 0.01;
     mb.prismY(roundedRect(-0.22, 0.22, zs - 0.35, zs + 0.15, 0.05, 0.08, 2), ys - 0.02, ys + 0.06, 'Paint');
     panelZ(mb, -0.18, 0.18, ys + 0.0, ys + 0.05, zs + 0.152, 1, 'Grille');
+    mb.tag = null;
   }
 
   // ---------- driver seat socket ----------
